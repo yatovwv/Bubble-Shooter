@@ -1,0 +1,10 @@
+{
+    "name": "Bubble Shooter",
+    "short_name": "Bubble Shooter",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "orientation": "portrait",
+    "background_color": "#aaa8e8",
+    "theme_color": "#aaa8e8"
+}
