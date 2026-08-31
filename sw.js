@@ -1,4 +1,4 @@
-const CACHE_NAME = "bubble-shooter-v1";
+const CACHE_NAME = "bubble-shooter-v2";
 
 const FILES_TO_CACHE = [
     "./",
