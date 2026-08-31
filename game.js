@@ -74,7 +74,9 @@ function resize() {
     );
 
     shooter.x = width / 2;
-    shooter.y = height - 58;
+
+// iPhone'da alttaki Safari / Home barına girmesin
+shooter.y = height - 82;
 
     if (!aimX) {
         aimX = shooter.x;
@@ -908,8 +910,7 @@ function drawMissQueue() {
 
     const startX = 27;
 
-    const y =
-        height - 29;
+    const y = height - 32;
 
 
     // =================================
@@ -1027,12 +1028,12 @@ function draw() {
     ctx.beginPath();
 
     ctx.roundRect(
-        8,
-        8,
-        width - 16,
-        height - 78,
-        18
-    );
+    8,
+    8,
+    width - 16,
+    height - 105,
+    18
+);
 
     ctx.fillStyle =
         "rgba(235,234,255,0.28)";
