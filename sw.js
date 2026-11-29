@@ -1,4 +1,4 @@
-const CACHE_NAME = "bubble-shooter-v3";
+const CACHE_NAME = "bubble-shooter-v4";
 
 const FILES_TO_CACHE = [
     "./",
@@ -45,7 +45,10 @@ self.addEventListener("fetch", event => {
 
     event.respondWith(
 
-        fetch(event.request)
+        // cache: "no-cache" → tarayıcının kendi önbelleğini atla,
+        // her seferinde sunucuya yeni sürüm var mı diye sor.
+        // (Yoksa GitHub Pages yüzünden eski game.js 10 dk kadar gelmeye devam ediyordu.)
+        fetch(event.request, { cache: "no-cache" })
 
             .then(response => {
 
