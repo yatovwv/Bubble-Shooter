@@ -801,7 +801,7 @@ function getAimAngle() {
 // ATEŞ
 // =====================================================
 
-const SHOT_SPEED = 10;
+const SHOT_SPEED = 18; // topun hızı — artırırsan daha hızlı gider
 
 function shoot() {
     if (shot || gameOver || isResolving) return;
