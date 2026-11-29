@@ -4,9 +4,17 @@ const ctx = canvas.getContext("2d");
 let width = 0;
 let height = 0;
 
-const RADIUS = 20;
-const DIAMETER = 40;
-const ROW_HEIGHT = 36;
+// En az bu kadar balon yan yana olur (iPhone'da 8 yerine 10).
+// Ekran darsa balonlar küçülür; geniş ekranda daha fazla sütun olur.
+const MIN_COLUMNS = 10;
+
+// En büyük balon boyutu
+const BASE_RADIUS = 20;
+
+// Bunlar ekran genişliğine göre hesaplanır (bkz. updateBubbleSize)
+let RADIUS = BASE_RADIUS;
+let DIAMETER = BASE_RADIUS * 2;
+let ROW_HEIGHT = BASE_RADIUS * 1.8;
 // Skor kutusunun altından başlasın (eskiden 42 idi, kutu ilk balonları örtüyordu)
 const TOP_OFFSET = 74;
 
@@ -143,6 +151,7 @@ shooter.y = height - 82;
         aimY = shooter.y - 150;
     }
 
+    updateBubbleSize();
     repositionBubbles();
 }
 
@@ -176,16 +185,33 @@ function getColumnCount() {
 
 function computeColumnCount() {
 
-    return Math.max(
-        1,
-        Math.floor(
-            (
-                width -
-                BOARD_PADDING * 2 -
-                RADIUS
-            ) / DIAMETER
-        )
+    // Normal boyutta kaç balon sığar? En az MIN_COLUMNS olsun.
+    const fitAtFullSize = Math.floor(
+        (
+            width -
+            BOARD_PADDING * 2 -
+            BASE_RADIUS
+        ) / (BASE_RADIUS * 2)
     );
+
+    return Math.max(
+        MIN_COLUMNS,
+        fitAtFullSize
+    );
+}
+
+// Balon boyutunu, sütunların ekrana tam sığacağı şekilde ayarla.
+// Bir sıranın genişliği: sütun * çap + yarıçap (girintili sıra için)
+function updateBubbleSize() {
+    const columns = getColumnCount();
+
+    const fitRadius =
+        (width - BOARD_PADDING * 2) /
+        (columns * 2 + 1);
+
+    RADIUS = Math.max(4, Math.min(BASE_RADIUS, fitRadius));
+    DIAMETER = RADIUS * 2;
+    ROW_HEIGHT = RADIUS * 1.8;
 }
 
 
@@ -260,6 +286,8 @@ function createBoard() {
 
     lockedColumns =
         computeColumnCount();
+
+    updateBubbleSize();
 
     const columns =
         lockedColumns;
