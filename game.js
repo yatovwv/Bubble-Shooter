@@ -7,7 +7,11 @@ let height = 0;
 const RADIUS = 20;
 const DIAMETER = 40;
 const ROW_HEIGHT = 36;
-const TOP_OFFSET = 42;
+// Skor kutusunun altından başlasın (eskiden 42 idi, kutu ilk balonları örtüyordu)
+const TOP_OFFSET = 74;
+
+// Oyun alanı kenarı (top buradan seker)
+const WALL = 8;
 
 const COLORS = [
     "#ff3030",
@@ -32,6 +36,9 @@ let isResolving = false;
 let cycleSize = 5;
 let missesLeft = 5;
 
+// Her yeni oyunda artar; eski oyundan kalan zamanlayıcılar yeni oyunu bozmasın
+let gameId = 0;
+
 let shooter = {
     x: 0,
     y: 0,
@@ -50,6 +57,46 @@ let aimY = 0;
 
 function randomColor() {
     return COLORS[Math.floor(Math.random() * COLORS.length)];
+}
+
+// Tahtada hâlâ duran renkler (patlamakta olanlar sayılmaz)
+function getBoardColors() {
+    const present = new Set();
+
+    for (const bubble of bubbles) {
+        if (!bubble.removing) {
+            present.add(bubble.color);
+        }
+    }
+
+    return COLORS.filter(color => present.has(color));
+}
+
+// Sadece tahtada kalan renklerden seç.
+// Tahta tamamen boşsa tüm renklerden seç.
+function randomBoardColor() {
+    const available = getBoardColors();
+
+    if (available.length === 0) {
+        return randomColor();
+    }
+
+    return available[Math.floor(Math.random() * available.length)];
+}
+
+// Atıcıdaki / sıradaki top artık tahtada olmayan bir renkse değiştir
+function refreshShooterColors() {
+    const available = getBoardColors();
+
+    if (available.length === 0) return;
+
+    if (!available.includes(shooter.color)) {
+        shooter.color = randomBoardColor();
+    }
+
+    if (!available.includes(nextBubble)) {
+        nextBubble = randomBoardColor();
+    }
 }
 
 
@@ -73,6 +120,19 @@ function resize() {
         0
     );
 
+    // Eski Safari'de (iOS 15 ve öncesi) roundRect yok — oyun hiç çizilmiyordu
+    if (typeof ctx.roundRect !== "function") {
+        ctx.roundRect = function (x, y, w, h, r) {
+            r = Math.min(r, w / 2, h / 2);
+            this.moveTo(x + r, y);
+            this.arcTo(x + w, y, x + w, y + h, r);
+            this.arcTo(x + w, y + h, x, y + h, r);
+            this.arcTo(x, y + h, x, y, r);
+            this.arcTo(x, y, x + w, y, r);
+            this.closePath();
+        };
+    }
+
     shooter.x = width / 2;
 
 // iPhone'da alttaki Safari / Home barına girmesin
@@ -95,7 +155,26 @@ window.addEventListener("resize", resize);
 
 const BOARD_PADDING = 10;
 
+// Sütun sayısı oyun başında sabitlenir.
+// Eskiden pencere boyutu değişince yeniden hesaplanıyordu ve
+// balonlar ızgaranın dışında kalıp eşleşemiyordu.
+let lockedColumns = 0;
+
+// Yeni sıra eklenince tüm balonlar 1 sıra aşağı iner. Eskiden bu,
+// her sıranın girintisini tersine çeviriyordu: tahta yarım balon yana
+// kayıyor, birbirine değen balonlar komşuluğunu kaybedip havada kalıyordu.
+// rowParity her yeni sırada değişir, böylece balonlar yerinde kalır.
+let rowParity = 0;
+
+function isShiftedRow(row) {
+    return (row + rowParity) % 2 === 1;
+}
+
 function getColumnCount() {
+    return lockedColumns || computeColumnCount();
+}
+
+function computeColumnCount() {
 
     return Math.max(
         1,
@@ -124,7 +203,7 @@ function gridToPixel(row, col) {
         RADIUS;
 
     const offset =
-        row % 2 === 1
+        isShiftedRow(row)
             ? RADIUS
             : 0;
 
@@ -141,69 +220,6 @@ function gridToPixel(row, col) {
     };
 }
 
-
-function pixelToGrid(x, y) {
-
-    let row =
-        Math.round(
-            (y - TOP_OFFSET) /
-            ROW_HEIGHT
-        );
-
-    row =
-        Math.max(
-            0,
-            row
-        );
-
-
-    const columns =
-        getColumnCount();
-
-    let closestCol = 0;
-
-    let closestDistance =
-        Infinity;
-
-
-    for (
-        let col = 0;
-        col < columns;
-        col++
-    ) {
-
-        const pos =
-            gridToPixel(
-                row,
-                col
-            );
-
-        const distance =
-            Math.abs(
-                x - pos.x
-            );
-
-
-        if (
-            distance <
-            closestDistance
-        ) {
-
-            closestDistance =
-                distance;
-
-            closestCol =
-                col;
-        }
-    }
-
-
-    return {
-
-        row,
-        col: closestCol
-    };
-}
 
 function repositionBubbles() {
     for (const bubble of bubbles) {
@@ -240,8 +256,13 @@ function createBoard() {
 
     bubbles = [];
 
+    rowParity = 0;
+
+    lockedColumns =
+        computeColumnCount();
+
     const columns =
-        getColumnCount();
+        lockedColumns;
 
 
     for (
@@ -299,7 +320,7 @@ function getNeighbors(row, col) {
 
 
     if (
-        row % 2 === 0
+        !isShiftedRow(row)
     ) {
 
         neighbors = [
@@ -473,6 +494,9 @@ function addNewRow() {
     // ESKİ BALONLARI 1 SIRA AŞAĞI İNDİR
     // ---------------------------------
 
+    rowParity =
+        1 - rowParity;
+
     for (
         const bubble of bubbles
     ) {
@@ -500,6 +524,15 @@ function addNewRow() {
     const columns =
         getColumnCount();
 
+    // Sadece tahtada hâlâ var olan renkler gelsin.
+    // Tamamen biten bir renk yeni sırada geri gelmez.
+    let rowColors =
+        getBoardColors();
+
+    if (rowColors.length === 0) {
+        rowColors = COLORS;
+    }
+
 
     for (
         let col = 0;
@@ -525,7 +558,12 @@ function addNewRow() {
             y: pos.y,
 
             color:
-                randomColor(),
+                rowColors[
+                    Math.floor(
+                        Math.random() *
+                        rowColors.length
+                    )
+                ],
 
             scale: 0,
 
@@ -577,32 +615,79 @@ function checkGameOver() {
 // ATIŞI YERLEŞTİR
 // =====================================================
 
-function attachShot() {
-    if (!shot) return;
+// Topun oturacağı hücreyi bul.
+// Eskiden sadece pozisyon yuvarlanıyordu: top hiçbir şeye değmeyen
+// bir hücreye (havada asılı) ya da dolu bir hücrenin üstüne oturabiliyordu.
+// Artık sadece çarptığı balonun boş komşularından (veya tavana
+// çarptıysa en üst sıradaki boş hücrelerden) en yakını seçilir.
+function findSnapCell(hitBubble) {
+    const columns = getColumnCount();
+    const candidates = [];
+    const seen = new Set();
 
-    let grid = pixelToGrid(shot.x, shot.y);
+    const addCandidate = (row, col) => {
+        if (row < 0 || col < 0 || col >= columns) return;
 
-    if (hasBubble(grid.row, grid.col)) {
-        let best = null;
-        let bestDistance = Infinity;
+        const key = `${row},${col}`;
+        if (seen.has(key)) return;
+        seen.add(key);
 
-        for (const [row, col] of getNeighbors(grid.row, grid.col)) {
-            if (hasBubble(row, col)) continue;
+        if (hasBubble(row, col)) return;
 
-            const pos = gridToPixel(row, col);
-            const dx = shot.x - pos.x;
-            const dy = shot.y - pos.y;
-            const distance = dx * dx + dy * dy;
+        candidates.push({ row, col });
+    };
 
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = { row, col };
+    if (hitBubble) {
+        for (const [row, col] of getNeighbors(hitBubble.row, hitBubble.col)) {
+            addCandidate(row, col);
+        }
+    } else {
+        for (let col = 0; col < columns; col++) {
+            addCandidate(0, col);
+        }
+    }
+
+    // Yedek: tavana veya herhangi bir balona komşu her boş hücre
+    if (candidates.length === 0) {
+        for (let col = 0; col < columns; col++) {
+            addCandidate(0, col);
+        }
+
+        for (const bubble of bubbles) {
+            if (bubble.removing) continue;
+
+            for (const [row, col] of getNeighbors(bubble.row, bubble.col)) {
+                addCandidate(row, col);
             }
         }
+    }
 
-        if (best) {
-            grid = best;
+    let best = null;
+    let bestDistance = Infinity;
+
+    for (const cell of candidates) {
+        const pos = gridToPixel(cell.row, cell.col);
+        const dx = shot.x - pos.x;
+        const dy = shot.y - pos.y;
+        const distance = dx * dx + dy * dy;
+
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = cell;
         }
+    }
+
+    return best;
+}
+
+function attachShot(hitBubble = null) {
+    if (!shot) return;
+
+    const grid = findSnapCell(hitBubble);
+
+    if (!grid) {
+        shot = null;
+        return;
     }
 
     const pos = gridToPixel(grid.row, grid.col);
@@ -624,8 +709,9 @@ function attachShot() {
     shot = null;
 
     const group = findConnectedSameColor(newBubble);
+    const popped = group.length >= 3;
 
-    if (group.length >= 3) {
+    if (popped) {
         isResolving = true;
 
         for (const bubble of group) {
@@ -634,7 +720,12 @@ function attachShot() {
 
         score += group.length * 10;
 
+        const thisGame = gameId;
+
         setTimeout(() => {
+            // Bu arada oyun yeniden başladıysa hiçbir şey yapma
+            if (thisGame !== gameId) return;
+
             bubbles = bubbles.filter(b => !group.includes(b));
 
             const attached = findAttachedBubbles();
@@ -654,7 +745,13 @@ function attachShot() {
 
             score += falling.length * 20;
 
+            // Bir renk tamamen bittiyse atıcıdaki toplardan da kaldır
+            refreshShooterColors();
+
             isResolving = false;
+
+            // Oyun bitti kontrolü düşen balonlar silindikten SONRA yapılır.
+            // Eskiden önce yapılıyordu ve kurtaran bir atışta bile oyun bitiyordu.
             checkGameOver();
         }, 180);
 
@@ -668,9 +765,35 @@ function attachShot() {
     }
 
     shooter.color = nextBubble;
-    nextBubble = randomColor();
+    nextBubble = randomBoardColor();
+    refreshShooterColors();
 
-    checkGameOver();
+    if (!popped) {
+        checkGameOver();
+    }
+}
+
+
+// =====================================================
+// NİŞAN AÇISI
+// =====================================================
+
+// Çok yatay nişan alınınca ok görünüyor ama atış yapılmıyordu.
+// Artık açı sınırlanır: ok neyi gösteriyorsa top oraya gider.
+const MIN_AIM_ANGLE = 0.15; // yataydan ~8.5°
+
+function getAimAngle() {
+    let angle = Math.atan2(aimY - shooter.y, aimX - shooter.x);
+
+    // Aşağıyı gösteriyorsa en yakın yana çevir
+    if (angle > 0) {
+        angle = aimX < shooter.x ? -Math.PI + MIN_AIM_ANGLE : -MIN_AIM_ANGLE;
+    }
+
+    return Math.max(
+        -Math.PI + MIN_AIM_ANGLE,
+        Math.min(-MIN_AIM_ANGLE, angle)
+    );
 }
 
 
@@ -678,23 +801,45 @@ function attachShot() {
 // ATEŞ
 // =====================================================
 
+const SHOT_SPEED = 10;
+
 function shoot() {
     if (shot || gameOver || isResolving) return;
 
-    const dx = aimX - shooter.x;
-    const dy = aimY - shooter.y;
-
-    if (dy >= -10) return;
-
-    const length = Math.sqrt(dx * dx + dy * dy);
+    const angle = getAimAngle();
 
     shot = {
         x: shooter.x,
         y: shooter.y,
-        vx: (dx / length) * 10,
-        vy: (dy / length) * 10,
+        vx: Math.cos(angle) * SHOT_SPEED,
+        vy: Math.sin(angle) * SHOT_SPEED,
         color: shooter.color
     };
+}
+
+
+// =====================================================
+// YENİDEN BAŞLAT
+// =====================================================
+
+// Eskiden "yenile" yazıyordu ama iPhone'da ana ekrana eklenmiş
+// uygulamada yenile düğmesi yok. Artık dokununca yeniden başlar.
+function restartGame() {
+    gameId++;
+
+    score = 0;
+    gameOver = false;
+    isResolving = false;
+    shot = null;
+    particles = [];
+
+    cycleSize = 5;
+    missesLeft = 5;
+
+    createBoard();
+
+    shooter.color = randomBoardColor();
+    nextBubble = randomBoardColor();
 }
 
 
@@ -702,14 +847,18 @@ function shoot() {
 // ÇARPIŞMA
 // =====================================================
 
+// true döndürürse top yerleşti
 function checkShotCollision() {
-    if (!shot) return;
+    if (!shot) return true;
 
-    if (shot.y - RADIUS <= 0) {
-        shot.y = RADIUS;
-        attachShot();
-        return;
+    // Tavan: en üst sıranın hizası (eskiden ekranın en üstüydü)
+    if (shot.y <= TOP_OFFSET) {
+        attachShot(null);
+        return true;
     }
+
+    let hit = null;
+    let hitDistance = Infinity;
 
     for (const bubble of bubbles) {
         if (bubble.removing) continue;
@@ -718,11 +867,18 @@ function checkShotCollision() {
         const dy = shot.y - bubble.y;
         const distance = Math.sqrt(dx * dx + dy * dy);
 
-        if (distance < DIAMETER - 3) {
-            attachShot();
-            return;
+        if (distance < DIAMETER - 3 && distance < hitDistance) {
+            hit = bubble;
+            hitDistance = distance;
         }
     }
+
+    if (hit) {
+        attachShot(hit);
+        return true;
+    }
+
+    return false;
 }
 
 
@@ -730,27 +886,41 @@ function checkShotCollision() {
 // GÜNCELLE
 // =====================================================
 
-function update() {
+// step: 60 FPS'e göre geçen kare sayısı.
+// Eskiden her şey kare başına hareket ediyordu; 120 Hz ekranlarda
+// top ve animasyonlar iki kat hızlı oynuyordu.
+function update(step = 1) {
     if (shot && !gameOver) {
-        shot.x += shot.vx;
-        shot.y += shot.vy;
+        // Topu küçük adımlarla ilerlet ki hızlı karede balonların içinden geçmesin
+        const distance = SHOT_SPEED * step;
+        const subSteps = Math.max(1, Math.ceil(distance / 6));
+        const k = step / subSteps;
 
-        if (shot.x - RADIUS <= 0) {
-            shot.x = RADIUS;
-            shot.vx = Math.abs(shot.vx);
+        const left = WALL + RADIUS;
+        const right = width - WALL - RADIUS;
+
+        for (let i = 0; i < subSteps && shot; i++) {
+            shot.x += shot.vx * k;
+            shot.y += shot.vy * k;
+
+            // Oyun alanı kenarından seker (eskiden ekran kenarıydı)
+            if (shot.x <= left) {
+                shot.x = left;
+                shot.vx = Math.abs(shot.vx);
+            }
+
+            if (shot.x >= right) {
+                shot.x = right;
+                shot.vx = -Math.abs(shot.vx);
+            }
+
+            if (checkShotCollision()) break;
         }
-
-        if (shot.x + RADIUS >= width) {
-            shot.x = width - RADIUS;
-            shot.vx = -Math.abs(shot.vx);
-        }
-
-        checkShotCollision();
     }
 
     for (const bubble of bubbles) {
         if (bubble.appear) {
-            bubble.scale += 0.12;
+            bubble.scale += 0.12 * step;
 
             if (bubble.scale >= 1) {
                 bubble.scale = 1;
@@ -759,18 +929,20 @@ function update() {
         }
 
         if (bubble.pop) {
-            bubble.popTime += 0.12;
+            bubble.popTime += 0.12 * step;
             bubble.scale = 1 + bubble.popTime * 1.5;
         }
     }
 
+    const drag = Math.pow(0.97, step);
+
     for (const particle of particles) {
-        particle.x += particle.vx;
-        particle.y += particle.vy;
-        particle.vx *= 0.97;
-        particle.vy *= 0.97;
-        particle.vy += 0.08;
-        particle.life -= 0.035;
+        particle.x += particle.vx * step;
+        particle.y += particle.vy * step;
+        particle.vx *= drag;
+        particle.vy *= drag;
+        particle.vy += 0.08 * step;
+        particle.life -= 0.035 * step;
     }
 
     particles = particles.filter(p => p.life > 0);
@@ -845,12 +1017,8 @@ function drawBubble(x, y, color, size = RADIUS, scale = 1) {
 function drawShooterArrow() {
     if (shot || gameOver || isResolving) return;
 
-    const dx = aimX - shooter.x;
-    const dy = aimY - shooter.y;
-
-    if (dy >= 0) return;
-
-    const angle = Math.atan2(dy, dx);
+    // Ok, topun gerçekten gideceği (sınırlanmış) açıyı gösterir
+    const angle = getAimAngle();
     const distance = 39;
 
     const x = shooter.x + Math.cos(angle) * distance;
@@ -1214,7 +1382,7 @@ function draw() {
             "15px Arial";
 
         ctx.fillText(
-            "Tekrar oynamak için yenile",
+            "Tekrar oynamak için dokun",
             width / 2,
             height / 2 + 52
         );
@@ -1237,7 +1405,17 @@ canvas.addEventListener("mousemove", event => {
     aimY = event.clientY - rect.top;
 });
 
-canvas.addEventListener("click", shoot);
+// Oyun bittiyse dokunuş/tık yeniden başlatır, değilse atış yapar
+function handleTap() {
+    if (gameOver) {
+        restartGame();
+        return;
+    }
+
+    shoot();
+}
+
+canvas.addEventListener("click", handleTap);
 
 
 // =====================================================
@@ -1255,7 +1433,7 @@ canvas.addEventListener(
         aimX = touch.clientX - rect.left;
         aimY = touch.clientY - rect.top;
 
-        shoot();
+        handleTap();
     },
     { passive: false }
 );
@@ -1268,16 +1446,26 @@ canvas.addEventListener(
 resize();
 createBoard();
 repositionBubbles();
+refreshShooterColors();
 
 
 // =====================================================
 // GAME LOOP
 // =====================================================
 
-function gameLoop() {
-    update();
+// Geçen süreye göre güncelle: 60 Hz, 120 Hz fark etmez
+let lastFrameTime = 0;
+
+function gameLoop(now) {
+    if (!lastFrameTime) lastFrameTime = now;
+
+    // Sekme arka plandayken büyük sıçrama olmasın diye sınırla
+    const elapsed = Math.min(now - lastFrameTime, 50);
+    lastFrameTime = now;
+
+    update(elapsed / (1000 / 60));
     draw();
     requestAnimationFrame(gameLoop);
 }
 
-gameLoop();
+requestAnimationFrame(gameLoop);
